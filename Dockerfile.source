@@ -1,0 +1,24 @@
+# Candidate A: build dependency wheels, then copy Python source into the runtime.
+FROM python:3.12-slim AS dependencies
+ENV PIP_NO_CACHE_DIR=1
+WORKDIR /build
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential \
+    && rm -rf /var/lib/apt/lists/*
+COPY requirements ./requirements
+RUN pip wheel --constraint requirements/runtime.lock --wheel-dir=/wheels -r requirements/docker.txt
+
+FROM python:3.12-slim AS runtime
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 FLASK_APP=flasky.py FLASK_CONFIG=docker DATABASE_URL=sqlite:////tmp/flasky.sqlite
+WORKDIR /app
+COPY requirements ./requirements
+COPY --from=dependencies /wheels /wheels
+RUN pip install --no-cache-dir --no-index --find-links=/wheels --constraint requirements/runtime.lock -r requirements/docker.txt \
+    && rm -rf /wheels requirements \
+    && useradd --create-home --uid 10001 flasky
+COPY app ./app
+COPY config.py flasky.py boot.sh ./
+COPY migrations ./migrations
+USER 10001:10001
+EXPOSE 5000
+ENTRYPOINT ["./boot.sh"]

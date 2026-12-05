@@ -1,13 +1,17 @@
 #!/bin/sh
-source venv/bin/activate
+set -eu
 
-while true; do
-    flask deploy
-    if [[ "$?" == "0" ]]; then
-        break
-    fi
-    echo Deploy command failed, retrying in 5 secs...
-    sleep 5
-done
+# Apply migrations and initialize application roles before serving requests.
+python - <<'PY'
+from flasky import app
+from flask_migrate import upgrade
+from app.models import Role, User
 
-exec gunicorn -b :5000 --access-logfile - --error-logfile - flasky:app
+with app.app_context():
+    upgrade(directory='migrations')
+    Role.insert_roles()
+    User.add_self_follows()
+PY
+
+# Gunicorn stays in the foreground so the container receives its signals.
+exec gunicorn --bind 0.0.0.0:5000 --access-logfile - --error-logfile - flasky:app
